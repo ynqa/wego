@@ -14,11 +14,18 @@
 
 package matrix
 
+import (
+	"runtime"
+	"sync"
+)
+
 type Matrix struct {
 	array []float64
 	row   int
 	col   int
 }
+
+const parallelInitThreshold = 100 // rows at which to use goroutines
 
 func New(row, col int, fn func(int, []float64)) *Matrix {
 	mat := &Matrix{
@@ -26,9 +33,36 @@ func New(row, col int, fn func(int, []float64)) *Matrix {
 		row:   row,
 		col:   col,
 	}
-	for i := 0; i < row; i++ {
-		fn(i, mat.Slice(i))
+
+	if row < parallelInitThreshold {
+		for i := 0; i < row; i++ {
+			fn(i, mat.Slice(i))
+		}
+		return mat
 	}
+
+	workers := runtime.NumCPU()
+	chunk := (row + workers - 1) / workers // rows per worker
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		start := w * chunk
+		end := start + chunk
+		if start >= row {
+			wg.Done()
+			continue
+		}
+		if end > row {
+			end = row
+		}
+		go func(s, e int) {
+			defer wg.Done()
+			for i := s; i < e; i++ {
+				fn(i, mat.Slice(i))
+			}
+		}(start, end)
+	}
+	wg.Wait()
 	return mat
 }
 
