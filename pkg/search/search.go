@@ -16,6 +16,7 @@ package search
 
 import (
 	"fmt"
+	"log"
 	"os"
 
 	"github.com/olekukonko/tablewriter"
@@ -46,6 +47,12 @@ func (neighbors Neighbors) Describe() {
 	}
 
 	writer := tablewriter.NewWriter(os.Stdout)
+	defer func(writer *tablewriter.Table) {
+		err := writer.Close()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}(writer)
 	writer.Header([]string{"Rank", "Word", "Similarity"})
 	// writer.SetBorder(false)
 	writer.Bulk(table)

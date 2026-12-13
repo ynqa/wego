@@ -156,14 +156,21 @@ func e2e(mod model.Model) error {
 	}
 	defer input.Close()
 	output, err := ioutil.TempFile("", "wego")
+	defer func(output *os.File) {
+		eo := output.Close()
+		if eo != nil {
+
+		}
+	}(output)
+
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := mod.Train(input); err != nil {
-		return err
+	if e2 := mod.Train(input); e2 != nil {
+		return e2
 	}
-	if err := mod.Save(output, vector.Agg); err != nil {
-		return err
+	if e3 := mod.Save(output, vector.Agg); e3 != nil {
+		return e3
 	}
 
 	output.Seek(0, 0)

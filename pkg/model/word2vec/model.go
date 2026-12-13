@@ -101,40 +101,40 @@ func newCbow(opts Options) mod {
 	}
 }
 
-func (mod *cbow) trainOne(
+func (cb *cbow) trainOne(
 	doc []int,
 	pos int,
 	lr float64,
 	param *matrix.Matrix,
 	optimizer optimizer,
 ) {
-	token := <-mod.ch
+	token := <-cb.ch
 	agg, tmp := token.agg, token.tmp
 	defer func() {
 		token := cbowToken{agg, tmp}
-		mod.ch <- token
+		cb.ch <- token
 	}()
 	for i := 0; i < len(agg); i++ {
 		agg[i], tmp[i] = 0, 0
 	}
-	mod.dowith(doc, pos, param, agg, tmp, mod.aggregate)
+	cb.dowith(doc, pos, param, agg, tmp, cb.aggregate)
 	optimizer.optim(doc[pos], lr, agg, tmp)
-	mod.dowith(doc, pos, param, agg, tmp, mod.update)
+	cb.dowith(doc, pos, param, agg, tmp, cb.update)
 }
 
-func (mod *cbow) dowith(
+func (cb *cbow) dowith(
 	doc []int,
 	pos int,
 	param *matrix.Matrix,
 	agg, tmp []float64,
 	fn func(ctx, agg, tmp []float64),
 ) {
-	del := modelutil.NextRandom(mod.window)
-	for a := del; a < mod.window*2+1-del; a++ {
-		if a == mod.window {
+	del := modelutil.NextRandom(cb.window)
+	for a := del; a < cb.window*2+1-del; a++ {
+		if a == cb.window {
 			continue
 		}
-		c := pos - mod.window + a
+		c := pos - cb.window + a
 		if c < 0 || c >= len(doc) {
 			continue
 		}
@@ -144,13 +144,13 @@ func (mod *cbow) dowith(
 	}
 }
 
-func (c *cbow) aggregate(ctx, agg, _ []float64) {
+func (cb *cbow) aggregate(ctx, agg, _ []float64) {
 	for i := 0; i < len(ctx); i++ {
 		agg[i] += ctx[i]
 	}
 }
 
-func (c *cbow) update(ctx, _, tmp []float64) {
+func (cb *cbow) update(ctx, _, tmp []float64) {
 	for i := 0; i < len(ctx); i++ {
 		ctx[i] += tmp[i]
 	}

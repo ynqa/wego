@@ -69,9 +69,16 @@ func execute() error {
 	if err != nil {
 		return err
 	}
-	console, err := console.New(searcher, rank)
+	cs, err := console.New(searcher, rank)
+	defer func(cs *console.Console) {
+		ee := cs.Close()
+		if ee != nil {
+
+		}
+	}(cs)
 	if err != nil {
 		return err
 	}
-	return console.Run()
+
+	return cs.Run()
 }

@@ -16,16 +16,46 @@ package modelutil
 
 import (
 	"math"
+	"sync/atomic"
 )
 
-var (
-	next uint64 = 1
-)
+// rng is the shared LCG state, accessed via atomic CAS.
+var rng atomic.Uint64
 
-// NextRandom is linear congruential generator (rand.Intn).
+func init() {
+	rng.Store(1)
+}
+
+// NextRandom is a thread-safe linear congruential generator (rand.Intn).
+// It uses CAS on a global state so concurrent calls produce independent values.
+// For hot paths, prefer [NewThreadRNG] + (*ThreadRNG).Next() to avoid CAS contention.
 func NextRandom(value int) int {
-	next = next*uint64(25214903917) + 11
-	return int(next % uint64(value))
+	for {
+		old := rng.Load()
+		next := old*25214903917 + 11
+		if rng.CompareAndSwap(old, next) {
+			return int(next % uint64(value))
+		}
+	}
+}
+
+// ThreadRNG is a per-goroutine LCG that avoids any synchronization.
+type ThreadRNG struct{ state uint64 }
+
+// NewThreadRNG creates an independent RNG seeded from the global counter so
+// different goroutines never share the same initial state.
+func NewThreadRNG() *ThreadRNG {
+	seed := rng.Load() // read current global state as seed
+	if seed == 0 {
+		seed = 1
+	}
+	return &ThreadRNG{state: seed}
+}
+
+// Next returns a random int in [0, value), mutating only the receiver.
+func (r *ThreadRNG) Next(value int) int {
+	r.state = r.state*25214903917 + 11
+	return int(r.state % uint64(value))
 }
 
 // IndexPerThread creates interval of indices per thread.

@@ -18,8 +18,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sync/semaphore"
 
@@ -37,6 +39,12 @@ import (
 	"github.com/e-gun/wego/pkg/util/verbose"
 )
 
+// atomicFloat64 provides lock-free float64 access via bit-cast uint64.
+type atomicFloat64 struct{ v atomic.Uint64 }
+
+func (a *atomicFloat64) Store(f float64) { a.v.Store(math.Float64bits(f)) }
+func (a *atomicFloat64) Load() float64   { return math.Float64frombits(a.v.Load()) }
+
 type lexvec struct {
 	opts Options
 
@@ -44,7 +52,7 @@ type lexvec struct {
 
 	param      *matrix.Matrix
 	subsampler *subsample.Subsampler
-	currentlr  float64
+	currentlr  atomicFloat64
 
 	haltupdt        chan bool
 	interationcount int
@@ -66,11 +74,12 @@ func New(opts ...ModelOption) (model.ModelWithCtx, error) {
 func NewForOptions(opts Options) (model.ModelWithCtx, error) {
 	// TODO: validate Options
 	v := verbose.New(opts.Verbose)
-	return &lexvec{
-		opts:      opts,
-		currentlr: opts.Initlr,
-		verbose:   v,
-	}, nil
+	l := &lexvec{
+		opts:    opts,
+		verbose: v,
+	}
+	l.currentlr.Store(opts.Initlr)
+	return l, nil
 }
 
 func (l *lexvec) OriginalTrain(r io.ReadSeeker) error {
@@ -225,7 +234,7 @@ func (l *lexvec) update(l1, l2 int, f float64) {
 	for i := 0; i < l.opts.Dim; i++ {
 		diff += l.param.Slice(l1)[i] * l.param.Slice(l2)[i]
 	}
-	diff = (diff - f) * l.currentlr
+	diff = (diff - f) * l.currentlr.Load()
 	for i := 0; i < l.opts.Dim; i++ {
 		t1 := diff * l.param.Slice(l2)[i]
 		t2 := diff * l.param.Slice(l1)[i]
@@ -239,10 +248,11 @@ func (l *lexvec) observe(trained chan struct{}, clk *clock.Clock) {
 	for range trained {
 		cnt++
 		if cnt%l.opts.UpdateLRBatch == 0 {
-			if l.currentlr < l.opts.MinLR {
-				l.currentlr = l.opts.MinLR
+			lr := l.currentlr.Load()
+			if lr < l.opts.MinLR {
+				l.currentlr.Store(l.opts.MinLR)
 			} else {
-				l.currentlr = l.opts.Initlr * (1.0 - float64(cnt)/float64(l.corpus.Len()))
+				l.currentlr.Store(l.opts.Initlr * (1.0 - float64(cnt)/float64(l.corpus.Len())))
 			}
 		}
 		l.verbose.Do(func() {
@@ -419,10 +429,11 @@ func (l *lexvec) modifiedobserve(trained chan struct{}, clk *clock.Clock) {
 	for range trained {
 		cnt++
 		if cnt%l.opts.UpdateLRBatch == 0 {
-			if l.currentlr < l.opts.MinLR {
-				l.currentlr = l.opts.MinLR
+			lr := l.currentlr.Load()
+			if lr < l.opts.MinLR {
+				l.currentlr.Store(l.opts.MinLR)
 			} else {
-				l.currentlr = l.opts.Initlr * (1.0 - float64(cnt)/float64(l.corpus.Len()))
+				l.currentlr.Store(l.opts.Initlr * (1.0 - float64(cnt)/float64(l.corpus.Len())))
 			}
 		}
 		l.verbose.Do(func() {

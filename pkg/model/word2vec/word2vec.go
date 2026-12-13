@@ -18,8 +18,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sync/semaphore"
 
@@ -36,6 +38,12 @@ import (
 	"github.com/pkg/errors"
 )
 
+// atomicFloat64 provides lock-free float64 access via bit-cast uint64.
+type atomicFloat64 struct{ v atomic.Uint64 }
+
+func (a *atomicFloat64) Store(f float64) { a.v.Store(math.Float64bits(f)) }
+func (a *atomicFloat64) Load() float64   { return math.Float64frombits(a.v.Load()) }
+
 type word2vec struct {
 	opts Options
 
@@ -43,7 +51,7 @@ type word2vec struct {
 
 	param      *matrix.Matrix
 	subsampler *subsample.Subsampler
-	currentlr  float64
+	currentlr  atomicFloat64
 	mod        mod
 	optimizer  optimizer
 
@@ -67,11 +75,12 @@ func New(opts ...ModelOption) (model.ModelWithCtx, error) {
 func NewForOptions(opts Options) (model.ModelWithCtx, error) {
 	// TODO: validate Options
 	v := verbose.New(opts.Verbose)
-	return &word2vec{
-		opts:      opts,
-		currentlr: opts.Initlr,
-		verbose:   v,
-	}, nil
+	w := &word2vec{
+		opts:    opts,
+		verbose: v,
+	}
+	w.currentlr.Store(opts.Initlr)
+	return w, nil
 }
 
 func (w *word2vec) OriginalTrain(r io.ReadSeeker) error {
@@ -199,7 +208,7 @@ func (w *word2vec) OriginaltrainPerThread(
 
 	for pos, id := range doc {
 		if w.subsampler.Trial(id) {
-			w.mod.trainOne(doc, pos, w.currentlr, w.param, w.optimizer)
+			w.mod.trainOne(doc, pos, w.currentlr.Load(), w.param, w.optimizer)
 		}
 		trained <- struct{}{}
 	}
@@ -212,10 +221,11 @@ func (w *word2vec) observe(trained chan struct{}, clk *clock.Clock) {
 	for range trained {
 		cnt++
 		if cnt%w.opts.UpdateLRBatch == 0 {
-			if w.currentlr < w.opts.MinLR {
-				w.currentlr = w.opts.MinLR
+			lr := w.currentlr.Load()
+			if lr < w.opts.MinLR {
+				w.currentlr.Store(w.opts.MinLR)
 			} else {
-				w.currentlr = w.opts.Initlr * (1.0 - float64(cnt)/float64(w.corpus.Len()))
+				w.currentlr.Store(w.opts.Initlr * (1.0 - float64(cnt)/float64(w.corpus.Len())))
 			}
 		}
 		w.verbose.Do(func() {
@@ -419,10 +429,11 @@ func (w *word2vec) modifiedobserve(trained chan struct{}, clk *clock.Clock) {
 	for range trained {
 		cnt++
 		if cnt%w.opts.UpdateLRBatch == 0 {
-			if w.currentlr < w.opts.MinLR {
-				w.currentlr = w.opts.MinLR
+			lr := w.currentlr.Load()
+			if lr < w.opts.MinLR {
+				w.currentlr.Store(w.opts.MinLR)
 			} else {
-				w.currentlr = w.opts.Initlr * (1.0 - float64(cnt)/float64(w.corpus.Len()))
+				w.currentlr.Store(w.opts.Initlr * (1.0 - float64(cnt)/float64(w.corpus.Len())))
 			}
 		}
 		w.verbose.Do(func() {
@@ -463,7 +474,7 @@ func (w *word2vec) trainPerThread(
 			return nil
 		default:
 			if w.subsampler.Trial(id) {
-				w.mod.trainOne(doc, pos, w.currentlr, w.param, w.optimizer)
+				w.mod.trainOne(doc, pos, w.currentlr.Load(), w.param, w.optimizer)
 			}
 		}
 		trained <- struct{}{}

@@ -60,10 +60,19 @@ func fileExists(path string) bool {
 func execute(opts glove.Options) error {
 	if prof {
 		f, err := os.Create("cpu.prof")
+		defer func(f *os.File) {
+			ec := f.Close()
+			if ec != nil {
+
+			}
+		}(f)
 		if err != nil {
 			return err
 		}
-		pprof.StartCPUProfile(f)
+		e2 := pprof.StartCPUProfile(f)
+		if e2 != nil {
+			return e2
+		}
 		defer pprof.StopCPUProfile()
 	}
 
@@ -76,6 +85,12 @@ func execute(opts glove.Options) error {
 		return err
 	}
 	output, err := os.Create(outputFile)
+	defer func(output *os.File) {
+		ec := output.Close()
+		if ec != nil {
+			// do not really care...
+		}
+	}(output)
 	if err != nil {
 		return err
 	}
@@ -88,8 +103,8 @@ func execute(opts glove.Options) error {
 	if err != nil {
 		return err
 	}
-	if err := mod.Train(input); err != nil {
-		return err
+	if e2 := mod.Train(input); e2 != nil {
+		return e2
 	}
 	return mod.Save(output, vectorType)
 }
