@@ -31,6 +31,7 @@ type Corpus struct {
 	dic    *dictionary.Dictionary
 	cooc   *co.Cooccurrence
 	maxLen int
+	idoc   []int // indexed document (word IDs)
 
 	toLower bool
 	filters cpsutil.Filters
@@ -38,8 +39,9 @@ type Corpus struct {
 
 func New(r io.ReadSeeker, toLower bool, maxCount, minCount int) corpus.Corpus {
 	return &Corpus{
-		doc: r,
-		dic: dictionary.New(),
+		doc:  r,
+		dic:  dictionary.New(),
+		idoc: make([]int, 0),
 
 		toLower: toLower,
 		filters: cpsutil.Filters{
@@ -102,6 +104,8 @@ func (c *Corpus) Load(with *corpus.WithCooccurrence, verbose *verbose.Verbose, l
 		}
 
 		c.dic.Add(word)
+		id, _ := c.dic.ID(word)
+		c.idoc = append(c.idoc, id)
 		c.maxLen++
 		verbose.Do(func() {
 			if c.maxLen%logBatch == 0 {
@@ -117,33 +121,14 @@ func (c *Corpus) Load(with *corpus.WithCooccurrence, verbose *verbose.Verbose, l
 		// fmt.Printf("read %d words %v\r\n", c.maxLen, clk.AllElapsed())
 	})
 
-	// clk = clock.New()
-	var (
-		err    error
-		cursor int
-	)
 	if with != nil {
+		var err error
 		c.cooc, err = co.New(with.CountType)
 		if err != nil {
 			return err
 		}
 
-		if err = cpsutil.ReadWordWithForwardContext(c.doc, with.Window, func(w1, w2 string) error {
-			id1, _ := c.dic.ID(w1)
-			id2, _ := c.dic.ID(w2)
-			if err := c.cooc.Add(id1, id2); err != nil {
-				return err
-			}
-			cursor++
-			verbose.Do(func() {
-				if cursor%logBatch == 0 {
-					// fmt.Printf("read %d tuples %v\r", cursor, clk.AllElapsed())
-				}
-			})
-			return nil
-		}); err != nil {
-			return err
-		}
+		co.BuildParallel(c.cooc, c.idoc, with.CountType, with.Window)
 		verbose.Do(func() {
 			// fmt.Printf("read %d tuples %v\r\n", cursor, clk.AllElapsed())
 		})

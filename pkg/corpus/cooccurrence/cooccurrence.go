@@ -55,6 +55,16 @@ func (c *Cooccurrence) EncodedMatrix() map[uint64]float64 {
 	return c.ma
 }
 
+// MergeLocal merges entries from a pre-computed local map into c.ma.
+// It is safe to call sequentially after goroutines have each produced their
+// own independent local maps in parallel — the merge itself must be single-
+// threaded (or protected by an external lock).
+func (c *Cooccurrence) MergeLocal(local map[uint64]float64) {
+	for k, v := range local {
+		c.ma[k] += v
+	}
+}
+
 func (c *Cooccurrence) Add(left, right int) error {
 	enc := encode.EncodeBigram(uint64(left), uint64(right))
 	var val float64

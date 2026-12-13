@@ -104,29 +104,14 @@ func (c *Corpus) Load(with *corpus.WithCooccurrence, verbose *verbose.Verbose, l
 	})
 
 	// clk = clock.New()
-	var (
-		err    error
-		cursor int
-	)
 	if with != nil {
+		var err error
 		c.cooc, err = co.New(with.CountType)
 		if err != nil {
 			return err
 		}
 
-		for i := 0; i < len(c.idoc); i++ {
-			for j := i + 1; j < len(c.idoc) && j <= i+with.Window; j++ {
-				if err = c.cooc.Add(c.idoc[i], c.idoc[j]); err != nil {
-					return err
-				}
-				cursor++
-				verbose.Do(func() {
-					if cursor%logBatch == 0 {
-						// fmt.Printf("read %d tuples %v\r", cursor, clk.AllElapsed())
-					}
-				})
-			}
-		}
+		co.BuildParallel(c.cooc, c.idoc, with.CountType, with.Window)
 		verbose.Do(func() {
 			// fmt.Printf("read %d tuples %v\r\n", cursor, clk.AllElapsed())
 		})
