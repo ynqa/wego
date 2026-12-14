@@ -1,4 +1,4 @@
-module github.com/e-gun/wego
+module gitlab.com/e-gun/wego
 
 go 1.26.0
 
