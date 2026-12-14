@@ -20,6 +20,7 @@ import (
 	"io"
 	"math/rand"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/semaphore"
 
@@ -121,8 +122,10 @@ func (g *glove) train() error {
 	)
 
 	for i := 0; i < g.opts.Iter; i++ {
-		trained, clk := make(chan struct{}), clock.New()
-		go g.observe(trained, clk)
+		counter := new(modelutil.TrainCounter)
+		counter.SetTotal(int64(itemSize))
+		clk := clock.New()
+		go g.observe(counter, clk)
 
 		sem := semaphore.NewWeighted(int64(g.opts.Goroutines))
 		wg := &sync.WaitGroup{}
@@ -130,18 +133,17 @@ func (g *glove) train() error {
 		for i := 0; i < g.opts.Goroutines; i++ {
 			wg.Add(1)
 			s, e := indexPerThread[i], indexPerThread[i+1]
-			go g.trainPerThread(items[s:e], trained, sem, wg)
+			go g.trainPerThread(items[s:e], counter, sem, wg)
 		}
 
 		wg.Wait()
-		close(trained)
 	}
 	return nil
 }
 
 func (g *glove) trainPerThread(
 	items []item,
-	trained chan struct{},
+	counter *modelutil.TrainCounter,
 	sem *semaphore.Weighted,
 	wg *sync.WaitGroup,
 ) error {
@@ -155,27 +157,35 @@ func (g *glove) trainPerThread(
 	}
 
 	dic := g.corpus.Dictionary()
+	const batchSize = 256
+	batch := 0
 	for _, item := range items {
 		g.solver.trainOne(item.l1, item.l2+dic.Len(), g.param, item.f, item.coef)
 		g.solver.trainOne(item.l1+dic.Len(), item.l2, g.param, item.f, item.coef)
-		trained <- struct{}{}
+		counter.Add(1)
+		batch++
+		if batch%batchSize == 0 {
+			time.Sleep(time.Microsecond * 10)
+		}
 	}
 
 	return nil
 }
 
-func (g *glove) observe(trained chan struct{}, clk *clock.Clock) {
-	var cnt int
-	for range trained {
+func (g *glove) observe(counter *modelutil.TrainCounter, clk *clock.Clock) {
+	for !counter.Done() {
+		cnt := counter.Count()
 		g.verbose.Do(func() {
-			cnt++
-			if cnt%g.opts.LogBatch == 0 {
+			if int(cnt)%g.opts.LogBatch == 0 && cnt > 0 {
 				fmt.Printf("trained %d items %v\r", cnt, clk.AllElapsed())
 			}
 		})
+		time.Sleep(time.Millisecond * 50)
 	}
+
+	final := counter.Count()
 	g.verbose.Do(func() {
-		fmt.Printf("trained %d items %v\r\n", cnt, clk.AllElapsed())
+		fmt.Printf("trained %d items %v\r\n", final, clk.AllElapsed())
 	})
 }
 
@@ -283,8 +293,10 @@ func (g *glove) modifiedtrain() error {
 
 	for i := 0; i < g.opts.Iter; i++ {
 		g.interationcount = i
-		trained, clk := make(chan struct{}), clock.New()
-		go g.modifiedobserve(trained, clk)
+		counter := new(modelutil.TrainCounter)
+		counter.SetTotal(int64(itemSize))
+		clk := clock.New()
+		go g.modifiedobserve(counter, clk)
 
 		sem := semaphore.NewWeighted(int64(g.opts.Goroutines))
 		wg := &sync.WaitGroup{}
@@ -292,28 +304,27 @@ func (g *glove) modifiedtrain() error {
 		for i := 0; i < g.opts.Goroutines; i++ {
 			wg.Add(1)
 			s, e := indexPerThread[i], indexPerThread[i+1]
-			go g.trainPerThread(items[s:e], trained, sem, wg)
+			go g.trainPerThread(items[s:e], counter, sem, wg)
 		}
 
 		wg.Wait()
-		close(trained)
 	}
 	return nil
 }
 
-func (g *glove) modifiedobserve(trained chan struct{}, clk *clock.Clock) {
-	var cnt int
-	for range trained {
+func (g *glove) modifiedobserve(counter *modelutil.TrainCounter, clk *clock.Clock) {
+	for !counter.Done() {
+		cnt := counter.Count()
 		g.verbose.Do(func() {
-			cnt++
-			if cnt%g.opts.LogBatch == 0 {
-				// fmt.Printf("trained %d items %v\r", cnt, clk.AllElapsed())
+			if int(cnt)%g.opts.LogBatch == 0 && cnt > 0 {
 				g.latestnews = fmt.Sprintf("trained %d items %v\r", cnt, clk.AllElapsed())
 			}
 		})
+		time.Sleep(time.Millisecond * 50)
 	}
+
+	final := counter.Count()
 	g.verbose.Do(func() {
-		// fmt.Printf("trained %d items %v\r\n", cnt, clk.AllElapsed())
-		g.latestnews = fmt.Sprintf("trained %d items %v\r\n", cnt, clk.AllElapsed())
+		g.latestnews = fmt.Sprintf("trained %d items %v\r\n", final, clk.AllElapsed())
 	})
 }

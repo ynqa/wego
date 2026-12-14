@@ -22,6 +22,7 @@ import (
 	"math/rand"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/sync/semaphore"
 
@@ -138,8 +139,10 @@ func (l *lexvec) train() error {
 	)
 
 	for i := 1; i <= l.opts.Iter; i++ {
-		trained, clk := make(chan struct{}), clock.New()
-		go l.observe(trained, clk)
+		counter := new(modelutil.TrainCounter)
+		counter.SetTotal(int64(len(doc)))
+		clk := clock.New()
+		go l.observe(counter, clk)
 
 		sem := semaphore.NewWeighted(int64(l.opts.Goroutines))
 		wg := &sync.WaitGroup{}
@@ -147,11 +150,10 @@ func (l *lexvec) train() error {
 		for i := 0; i < l.opts.Goroutines; i++ {
 			wg.Add(1)
 			s, e := indexPerThread[i], indexPerThread[i+1]
-			go l.trainPerThread(doc[s:e], items, trained, sem, wg)
+			go l.trainPerThread(doc[s:e], items, counter, sem, wg)
 		}
 
 		wg.Wait()
-		close(trained)
 	}
 	return nil
 }
@@ -162,9 +164,13 @@ func (l *lexvec) batchTrain() error {
 		return err
 	}
 
+	total := int64(l.corpus.Len())
+
 	for i := 1; i <= l.opts.Iter; i++ {
-		trained, clk := make(chan struct{}), clock.New()
-		go l.observe(trained, clk)
+		counter := new(modelutil.TrainCounter)
+		counter.SetTotal(total)
+		clk := clock.New()
+		go l.observe(counter, clk)
 
 		sem := semaphore.NewWeighted(int64(l.opts.Goroutines))
 		wg := &sync.WaitGroup{}
@@ -173,11 +179,10 @@ func (l *lexvec) batchTrain() error {
 		go l.corpus.BatchWords(in, l.opts.BatchSize)
 		for doc := range in {
 			wg.Add(1)
-			go l.trainPerThread(doc, items, trained, sem, wg)
+			go l.trainPerThread(doc, items, counter, sem, wg)
 		}
 
 		wg.Wait()
-		close(trained)
 	}
 	return nil
 }
@@ -185,7 +190,7 @@ func (l *lexvec) batchTrain() error {
 func (l *lexvec) originaltrainPerThread(
 	doc []int,
 	items map[uint64]float64,
-	trained chan struct{},
+	counter *modelutil.TrainCounter,
 	sem *semaphore.Weighted,
 	wg *sync.WaitGroup,
 ) error {
@@ -198,11 +203,15 @@ func (l *lexvec) originaltrainPerThread(
 		return err
 	}
 
+	const batchSize = 256
 	for pos, id := range doc {
 		if l.subsampler.Trial(id) {
 			l.trainOne(doc, pos, items)
 		}
-		trained <- struct{}{}
+		counter.Add(1)
+		if (pos+1)%batchSize == 0 {
+			time.Sleep(time.Microsecond * 10)
+		}
 	}
 
 	return nil
@@ -243,11 +252,10 @@ func (l *lexvec) update(l1, l2 int, f float64) {
 	}
 }
 
-func (l *lexvec) observe(trained chan struct{}, clk *clock.Clock) {
-	var cnt int
-	for range trained {
-		cnt++
-		if cnt%l.opts.UpdateLRBatch == 0 {
+func (l *lexvec) observe(counter *modelutil.TrainCounter, clk *clock.Clock) {
+	for !counter.Done() {
+		cnt := counter.Count()
+		if int(cnt)%l.opts.UpdateLRBatch == 0 && cnt > 0 {
 			lr := l.currentlr.Load()
 			if lr < l.opts.MinLR {
 				l.currentlr.Store(l.opts.MinLR)
@@ -256,13 +264,16 @@ func (l *lexvec) observe(trained chan struct{}, clk *clock.Clock) {
 			}
 		}
 		l.verbose.Do(func() {
-			if cnt%l.opts.LogBatch == 0 {
+			if int(cnt)%l.opts.LogBatch == 0 && cnt > 0 {
 				fmt.Printf("trained %d words %v\r", cnt, clk.AllElapsed())
 			}
 		})
+		time.Sleep(time.Millisecond * 50)
 	}
+
+	final := counter.Count()
 	l.verbose.Do(func() {
-		fmt.Printf("trained %d words %v\r\n", cnt, clk.AllElapsed())
+		fmt.Printf("trained %d words %v\r\n", final, clk.AllElapsed())
 	})
 }
 
@@ -379,8 +390,10 @@ func (l *lexvec) modifiedtrain() error {
 
 	for i := 1; i <= l.opts.Iter; i++ {
 		l.interationcount = i
-		trained, clk := make(chan struct{}), clock.New()
-		go l.modifiedobserve(trained, clk)
+		counter := new(modelutil.TrainCounter)
+		counter.SetTotal(int64(len(doc)))
+		clk := clock.New()
+		go l.modifiedobserve(counter, clk)
 
 		sem := semaphore.NewWeighted(int64(l.opts.Goroutines))
 		wg := &sync.WaitGroup{}
@@ -388,11 +401,10 @@ func (l *lexvec) modifiedtrain() error {
 		for i := 0; i < l.opts.Goroutines; i++ {
 			wg.Add(1)
 			s, e := indexPerThread[i], indexPerThread[i+1]
-			go l.trainPerThread(doc[s:e], items, trained, sem, wg)
+			go l.trainPerThread(doc[s:e], items, counter, sem, wg)
 		}
 
 		wg.Wait()
-		close(trained)
 	}
 	return nil
 }
@@ -403,10 +415,14 @@ func (l *lexvec) modifiedbatchTrain() error {
 		return err
 	}
 
+	total := int64(l.corpus.Len())
+
 	for i := 1; i <= l.opts.Iter; i++ {
 		l.interationcount = i
-		trained, clk := make(chan struct{}), clock.New()
-		go l.modifiedobserve(trained, clk)
+		counter := new(modelutil.TrainCounter)
+		counter.SetTotal(total)
+		clk := clock.New()
+		go l.modifiedobserve(counter, clk)
 
 		sem := semaphore.NewWeighted(int64(l.opts.Goroutines))
 		wg := &sync.WaitGroup{}
@@ -415,20 +431,18 @@ func (l *lexvec) modifiedbatchTrain() error {
 		go l.corpus.BatchWords(in, l.opts.BatchSize)
 		for doc := range in {
 			wg.Add(1)
-			go l.trainPerThread(doc, items, trained, sem, wg)
+			go l.trainPerThread(doc, items, counter, sem, wg)
 		}
 
 		wg.Wait()
-		close(trained)
 	}
 	return nil
 }
 
-func (l *lexvec) modifiedobserve(trained chan struct{}, clk *clock.Clock) {
-	var cnt int
-	for range trained {
-		cnt++
-		if cnt%l.opts.UpdateLRBatch == 0 {
+func (l *lexvec) modifiedobserve(counter *modelutil.TrainCounter, clk *clock.Clock) {
+	for !counter.Done() {
+		cnt := counter.Count()
+		if int(cnt)%l.opts.UpdateLRBatch == 0 && cnt > 0 {
 			lr := l.currentlr.Load()
 			if lr < l.opts.MinLR {
 				l.currentlr.Store(l.opts.MinLR)
@@ -437,22 +451,23 @@ func (l *lexvec) modifiedobserve(trained chan struct{}, clk *clock.Clock) {
 			}
 		}
 		l.verbose.Do(func() {
-			if cnt%l.opts.LogBatch == 0 {
-				// fmt.Printf("trained %d words %v\r", cnt, clk.AllElapsed())
+			if int(cnt)%l.opts.LogBatch == 0 && cnt > 0 {
 				l.latestnews = fmt.Sprintf("trained %d words %v", cnt, clk.AllElapsed())
 			}
 		})
+		time.Sleep(time.Millisecond * 50)
 	}
+
+	final := counter.Count()
 	l.verbose.Do(func() {
-		// fmt.Printf("trained %d words %v\r\n", cnt, clk.AllElapsed())
-		l.latestnews = fmt.Sprintf("trained %d words %v", cnt, clk.AllElapsed())
+		l.latestnews = fmt.Sprintf("trained %d words %v", final, clk.AllElapsed())
 	})
 }
 
 func (l *lexvec) trainPerThread(
 	doc []int,
 	items map[uint64]float64,
-	trained chan struct{},
+	counter *modelutil.TrainCounter,
 	sem *semaphore.Weighted,
 	wg *sync.WaitGroup,
 ) error {
@@ -465,18 +480,21 @@ func (l *lexvec) trainPerThread(
 		return err
 	}
 
+	const batchSize = 256
 	for pos, id := range doc {
 		select {
 		case <-l.Ctx.Done():
 			// fmt.Println("trainPerThread() reports Ctx.Done()")
-			trained <- struct{}{}
 			return nil
 		default:
 			if l.subsampler.Trial(id) {
 				l.trainOne(doc, pos, items)
 			}
 		}
-		trained <- struct{}{}
+		counter.Add(1)
+		if (pos+1)%batchSize == 0 {
+			time.Sleep(time.Microsecond * 10)
+		}
 	}
 
 	return nil
