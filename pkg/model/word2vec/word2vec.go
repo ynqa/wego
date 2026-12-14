@@ -218,7 +218,6 @@ func (w *word2vec) OriginaltrainPerThread(
 		}
 		counter.Add(1)
 		if (pos+1)%batchSize == 0 {
-			time.Sleep(time.Microsecond * 10) // yield to let scheduler breathe
 		}
 	}
 
@@ -492,7 +491,6 @@ func (w *word2vec) trainPerThread(
 		}
 		counter.Add(1)
 		if (pos+1)%batchSize == 0 {
-			time.Sleep(time.Microsecond * 10) // yield to let scheduler breathe
 		}
 	}
 

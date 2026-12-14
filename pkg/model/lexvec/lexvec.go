@@ -210,7 +210,6 @@ func (l *lexvec) originaltrainPerThread(
 		}
 		counter.Add(1)
 		if (pos+1)%batchSize == 0 {
-			time.Sleep(time.Microsecond * 10)
 		}
 	}
 
@@ -493,7 +492,6 @@ func (l *lexvec) trainPerThread(
 		}
 		counter.Add(1)
 		if (pos+1)%batchSize == 0 {
-			time.Sleep(time.Microsecond * 10)
 		}
 	}
 

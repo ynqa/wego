@@ -165,7 +165,6 @@ func (g *glove) trainPerThread(
 		counter.Add(1)
 		batch++
 		if batch%batchSize == 0 {
-			time.Sleep(time.Microsecond * 10)
 		}
 	}
 
